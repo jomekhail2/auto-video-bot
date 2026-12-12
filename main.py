@@ -24,39 +24,40 @@ with open(history_file, "a", encoding="utf-8") as f:
 
 print("النص التحفيزي:", script_text)
 
-# 2. تحويل النص إلى صوت عربي واضح بدون حظر عبر gTTS
+# 2. تحويل النص إلى صوت عربي واضح
 tts = gTTS(text=script_text, lang="ar", slow=False)
 tts.save("egyptian_base.mp3")
 
-# 3. تحويل النبرة لصوتك الحقيقي عبر Seed-VC
+# 3. تحويل النبرة لصوتك الحقيقي عبر Seed-VC (بالترتيب المباشر بدون أسماء متغيرات)
 vc_client = Client("Bajiyo/Seed-VC_test_2")
 vc_result = vc_client.predict(
-    source=handle_file("egyptian_base.mp3"),
-    target=handle_file("voice.mp3"),
-    diffusion_steps=30,
-    length_adjust=1.0,
-    intelligibility_cfg_rate=0.5,
-    similarity_cfg_rate=0.5,
-    top_p=0.9,
-    temperature=1.0,
-    repetition_penalty=1.0,
-    convert_style=False,
-    anonymization_only=False,
+    handle_file("egyptian_base.mp3"),
+    handle_file("voice.mp3"),
+    30,
+    1.0,
+    0.5,
+    0.5,
+    0.9,
+    1.0,
+    1.0,
+    False,
+    False,
     api_name="/predict"
 )
 my_voice_audio = vc_result[1] if isinstance(vc_result, (list, tuple)) else vc_result
+print("تم استنساخ الصوت بنجاح:", my_voice_audio)
 
 # 4. تحريك صورتك الشخصية لتتحدث بصوتك عبر SadTalker
 sad_client = Client("nomad0864/SadTalker")
 raw_video = sad_client.predict(
-    source_image=handle_file("face.jpg"),
-    driven_audio=handle_file(my_voice_audio),
-    preprocess="crop",
-    still_mode=True,
-    use_enhancer=False,
-    batch_size=1,
-    size_of_image=256,
-    pose_style=0,
+    handle_file("face.jpg"),
+    handle_file(my_voice_audio),
+    "crop",
+    True,
+    False,
+    1,
+    256,
+    0,
     api_name="/test"
 )
 
