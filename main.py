@@ -16,7 +16,7 @@ prompt = f"""
 {past_scripts[-1000:]}
 اكتب الكلام المراد نطقه فقط بدون أي مقدمات أو رموز تعبيرية.
 """
-response = client.models.generate_content(model="gemini-2.5-flash-lite", contents=prompt)
+response = client.models.generate_content(model="gemini-3.1-flash-lite", contents=prompt)
 script_text = response.text.strip()
 
 with open(history_file, "a", encoding="utf-8") as f:
