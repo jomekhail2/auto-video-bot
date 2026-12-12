@@ -1,10 +1,10 @@
 import os
-import asyncio
 import subprocess
-import edge_tts
+from gtts import gTTS
 from google import genai
 from gradio_client import Client, handle_file
 
+# 1. توليد نص تحفيزي مصري جديد عبر Gemini
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
 history_file = "history.txt"
@@ -24,12 +24,11 @@ with open(history_file, "a", encoding="utf-8") as f:
 
 print("النص التحفيزي:", script_text)
 
-async def make_egyptian_tts():
-    communicate = edge_tts.Communicate(script_text, "ar-EG-ShakirNeural")
-    await communicate.save("egyptian_base.mp3")
+# 2. تحويل النص إلى صوت عربي واضح بدون حظر عبر gTTS
+tts = gTTS(text=script_text, lang="ar", slow=False)
+tts.save("egyptian_base.mp3")
 
-asyncio.run(make_egyptian_tts())
-
+# 3. تحويل النبرة لصوتك الحقيقي عبر Seed-VC
 vc_client = Client("Bajiyo/Seed-VC_test_2")
 vc_result = vc_client.predict(
     source=handle_file("egyptian_base.mp3"),
@@ -47,6 +46,7 @@ vc_result = vc_client.predict(
 )
 my_voice_audio = vc_result[1] if isinstance(vc_result, (list, tuple)) else vc_result
 
+# 4. تحريك صورتك الشخصية لتتحدث بصوتك عبر SadTalker
 sad_client = Client("nomad0864/SadTalker")
 raw_video = sad_client.predict(
     source_image=handle_file("face.jpg"),
@@ -60,6 +60,7 @@ raw_video = sad_client.predict(
     api_name="/test"
 )
 
+# 5. المونتاج النهائي وحفظ الفيديو
 final_video = "final_video.mp4"
 subprocess.run(["ffmpeg", "-y", "-i", raw_video, "-c", "copy", final_video], check=True)
 print("تم إنتاج الفيديو النهائي بنجاح!")
