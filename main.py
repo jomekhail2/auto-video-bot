@@ -59,27 +59,29 @@ for space in vc_spaces:
 if not my_voice_audio:
     raise RuntimeError("جميع مساحات الصوت مزدحمة حالياً.")
 
-# 4. تحريك صورتك الشخصية لتتحدث بصوتك عبر EchoMimic (من مساحاتك الشغالة)
-echo_spaces = ["fffiloni/EchoMimic", "Rokon24/EchoMimic"]
-raw_video = None
+# 4. تحريك صورتك الشخصية عبر fffiloni/EchoMimic مع اكتشاف الدالة تلقائياً
+echo_client = Client("fffiloni/EchoMimic")
+api_info = echo_client.view_api(return_format="dict")
+named_endpoints = list(api_info.get("named_endpoints", {}).keys())
+print("الدوال المتاحة في EchoMimic:", named_endpoints)
 
-for e_space in echo_spaces:
+raw_video = None
+for ep in named_endpoints:
     try:
-        print(f"جاري الاتصال بمساحة تحريك الصورة: {e_space}...")
-        echo_client = Client(e_space)
+        print(f"تجربة الدالة {ep}...")
         res = echo_client.predict(
             handle_file("face.jpg"),
             handle_file(my_voice_audio),
-            api_name="/predict"
+            api_name=ep
         )
         raw_video = res["video"] if isinstance(res, dict) and "video" in res else (res[0] if isinstance(res, (list, tuple)) else res)
-        print("تم تحريك الصورة بنجاح من:", e_space)
+        print("تم تحريك الصورة بنجاح عبر:", ep)
         break
     except Exception as e:
-        print(f"تعذر الاتصال بـ {e_space}: {e}")
+        print(f"الدالة {ep} لم تتطابق: {e}")
 
 if not raw_video:
-    raise RuntimeError("يرجى التحقق من معاملات EchoMimic.")
+    raise RuntimeError(f"تعذر التشغيل، الدوال الموجودة هي: {named_endpoints}")
 
 # 5. المونتاج النهائي وحفظ الفيديو
 final_video = "final_video.mp4"
