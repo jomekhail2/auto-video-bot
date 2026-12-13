@@ -59,39 +59,27 @@ for space in vc_spaces:
 if not my_voice_audio:
     raise RuntimeError("جميع مساحات الصوت مزدحمة حالياً.")
 
-# 4. تحريك صورتك الشخصية عبر مساحات تحريك الصور النشطة (Hallo / Echomimic / SadTalker)
-talk_spaces = [
-    ("fudan-generative-ai/hallo2", "/predict"),
-    ("BadToBest/EchoMimic", "/predict"),
-    ("Jarvis73/SadTalker", "/test")
-]
+# 4. تحريك صورتك الشخصية لتتحدث بصوتك عبر EchoMimic (من مساحاتك الشغالة)
+echo_spaces = ["fffiloni/EchoMimic", "Rokon24/EchoMimic"]
 raw_video = None
 
-for t_space, endpoint in talk_spaces:
+for e_space in echo_spaces:
     try:
-        print(f"جاري الاتصال بمساحة تحريك الصورة: {t_space}...")
-        talk_client = Client(t_space)
-        if "SadTalker" in t_space:
-            res = talk_client.predict(
-                handle_file("face.jpg"),
-                handle_file(my_voice_audio),
-                "crop", True, False, 1, 256, 0,
-                api_name=endpoint
-            )
-        else:
-            res = talk_client.predict(
-                handle_file("face.jpg"),
-                handle_file(my_voice_audio),
-                api_name=endpoint
-            )
+        print(f"جاري الاتصال بمساحة تحريك الصورة: {e_space}...")
+        echo_client = Client(e_space)
+        res = echo_client.predict(
+            handle_file("face.jpg"),
+            handle_file(my_voice_audio),
+            api_name="/predict"
+        )
         raw_video = res["video"] if isinstance(res, dict) and "video" in res else (res[0] if isinstance(res, (list, tuple)) else res)
-        print("تم تحريك الصورة بنجاح من:", t_space)
+        print("تم تحريك الصورة بنجاح من:", e_space)
         break
     except Exception as e:
-        print(f"تعذر الاتصال بـ {t_space}: {e}")
+        print(f"تعذر الاتصال بـ {e_space}: {e}")
 
 if not raw_video:
-    raise RuntimeError("يرجى تزويدي باسم مساحة SadTalker أو EchoMimic من متصفحك.")
+    raise RuntimeError("يرجى التحقق من معاملات EchoMimic.")
 
 # 5. المونتاج النهائي وحفظ الفيديو
 final_video = "final_video.mp4"
