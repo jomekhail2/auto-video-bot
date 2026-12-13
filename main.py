@@ -28,7 +28,7 @@ print("النص التحفيزي:", script_text)
 tts = gTTS(text=script_text, lang="ar", slow=False)
 tts.save("egyptian_base.mp3")
 
-# 3. تحويل النبرة لصوتك الحقيقي عبر Seed-VC بسرعة فائقة (10 خطوات فقط) مع مساحات احتياطية
+# 3. تحويل النبرة لصوتك الحقيقي عبر Seed-VC بسرعة فائقة
 vc_spaces = ["Plachta/Seed-VC", "Bajiyo/Seed-VC_test_2", "Aejllys/Seed-VC_test_2"]
 my_voice_audio = None
 
@@ -57,21 +57,34 @@ for space in vc_spaces:
         print(f"تعذر الاتصال بـ {space}، جاري تجربة البديل... ({e})")
 
 if not my_voice_audio:
-    raise RuntimeError("جميع مساحات الصوت مزدحمة حالياً، يرجى المحاولة بعد دقائق.")
+    raise RuntimeError("جميع مساحات الصوت مزدحمة حالياً.")
 
-# 4. تحريك صورتك الشخصية لتتحدث بصوتك عبر SadTalker
-sad_client = Client("nomad0864/SadTalker")
-raw_video = sad_client.predict(
-    handle_file("face.jpg"),
-    handle_file(my_voice_audio),
-    "crop",
-    True,
-    False,
-    1,
-    256,
-    0,
-    api_name="/test"
-)
+# 4. تحريك صورتك الشخصية لتتحدث بصوتك عبر SadTalker (مع مساحات احتياطية)
+sad_spaces = ["creee0864/SadTalker", "a111111/SadTalker", "vinthony/SadTalker"]
+raw_video = None
+
+for s_space in sad_spaces:
+    try:
+        print(f"جاري الاتصال بمساحة تحريك الصورة: {s_space}...")
+        sad_client = Client(s_space)
+        raw_video = sad_client.predict(
+            handle_file("face.jpg"),
+            handle_file(my_voice_audio),
+            "crop",
+            True,
+            False,
+            1,
+            256,
+            0,
+            api_name="/test"
+        )
+        print("تم تحريك الصورة بنجاح من:", s_space)
+        break
+    except Exception as e:
+        print(f"تعذر الاتصال بـ {s_space}، جاري تجربة البديل... ({e})")
+
+if not raw_video:
+    raise RuntimeError("جميع مساحات تحريك الصورة مزدحمة حالياً.")
 
 # 5. المونتاج النهائي وحفظ الفيديو
 final_video = "final_video.mp4"
