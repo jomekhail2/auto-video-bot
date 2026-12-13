@@ -11,7 +11,7 @@ history_file = "history.txt"
 past_scripts = open(history_file, "r", encoding="utf-8").read() if os.path.exists(history_file) else ""
 
 prompt = f"""
-اكتب فقرة تحفيزية تشجيعية قصيرة ومؤثرة باللهجة المصرية العامية (مدة قراءتها 15 ثانية فقط).
+اكتب فقرة تحفيزية تشجيعية قصيرة ومؤثرة باللهجة المصرية العامية (مدة قراءتها 12 ثانية فقط).
 تجنب تكرار هذه الأفكار السابقة:
 {past_scripts[-1000:]}
 اكتب الكلام المراد نطقه فقط بدون أي مقدمات أو رموز تعبيرية.
@@ -28,24 +28,36 @@ print("النص التحفيزي:", script_text)
 tts = gTTS(text=script_text, lang="ar", slow=False)
 tts.save("egyptian_base.mp3")
 
-# 3. تحويل النبرة لصوتك الحقيقي عبر Seed-VC (بالترتيب المباشر بدون أسماء متغيرات)
-vc_client = Client("Bajiyo/Seed-VC_test_2")
-vc_result = vc_client.predict(
-    handle_file("egyptian_base.mp3"),
-    handle_file("voice.mp3"),
-    30,
-    1.0,
-    0.5,
-    0.5,
-    0.9,
-    1.0,
-    1.0,
-    False,
-    False,
-    api_name="/predict"
-)
-my_voice_audio = vc_result[1] if isinstance(vc_result, (list, tuple)) else vc_result
-print("تم استنساخ الصوت بنجاح:", my_voice_audio)
+# 3. تحويل النبرة لصوتك الحقيقي عبر Seed-VC بسرعة فائقة (10 خطوات فقط) مع مساحات احتياطية
+vc_spaces = ["Plachta/Seed-VC", "Bajiyo/Seed-VC_test_2", "Aejllys/Seed-VC_test_2"]
+my_voice_audio = None
+
+for space in vc_spaces:
+    try:
+        print(f"جاري الاتصال بمساحة الصوت: {space}...")
+        vc_client = Client(space)
+        vc_result = vc_client.predict(
+            handle_file("egyptian_base.mp3"),
+            handle_file("voice.mp3"),
+            10,
+            1.0,
+            0.5,
+            0.5,
+            0.9,
+            1.0,
+            1.0,
+            False,
+            False,
+            api_name="/predict"
+        )
+        my_voice_audio = vc_result[1] if isinstance(vc_result, (list, tuple)) else vc_result
+        print("تم استنساخ الصوت بنجاح من:", space)
+        break
+    except Exception as e:
+        print(f"تعذر الاتصال بـ {space}، جاري تجربة البديل... ({e})")
+
+if not my_voice_audio:
+    raise RuntimeError("جميع مساحات الصوت مزدحمة حالياً، يرجى المحاولة بعد دقائق.")
 
 # 4. تحريك صورتك الشخصية لتتحدث بصوتك عبر SadTalker
 sad_client = Client("nomad0864/SadTalker")
