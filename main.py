@@ -53,13 +53,19 @@ for space in vc_spaces:
 if not my_voice_audio:
     raise RuntimeError("تعذر استنساخ الصوت حالياً.")
 
-# 4. تحريك صورتك الشخصية بسرعة فائقة (15 ثانية فقط) عبر Wav2Lip
-lip_spaces = ["numz/wav2lip_studio", "devxpy/cog-wav2lip", "camenduru/Wav2Lip"]
+# 4. تحريك صورتك الشخصية عبر مساحات Wav2Lip الشغالة من قائمتك
+lip_spaces = [
+    "prasu3485/Wav2Lip",
+    "fatma612/Wav2Lip_GPU",
+    "Princejay/Wav2Lip_Lip_Sync",
+    "f4t1ma/Wav2Lip_Talking_Face",
+    "monkcyLong/Wav2Lip"
+]
 raw_video = None
 
 for l_space in lip_spaces:
     try:
-        print(f"جاري الاتصال بمساحة تحريك الصورة السريعة: {l_space}...")
+        print(f"جاري الاتصال بمساحة تحريك الصورة: {l_space}...")
         lip_client = Client(l_space, token=HF_TOKEN)
         api_info = lip_client.view_api(return_format="dict")
         endpoints = list(api_info.get("named_endpoints", {}).keys())
@@ -82,7 +88,7 @@ for l_space in lip_spaces:
         print(f"تعذر {l_space}: {e}")
 
 if not raw_video:
-    raise RuntimeError("يرجى تزويدي باسم مساحة Wav2Lip شغالة من متصفحك.")
+    raise RuntimeError("يرجى التأكد من معاملات Wav2Lip.")
 
 # 5. المونتاج النهائي وحفظ الفيديو
 final_video = "final_video.mp4"
