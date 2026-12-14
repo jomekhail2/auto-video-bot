@@ -53,42 +53,26 @@ for space in vc_spaces:
 if not my_voice_audio:
     raise RuntimeError("تعذر استنساخ الصوت حالياً.")
 
-# 4. تحريك صورتك الشخصية عبر مساحات Wav2Lip الشغالة من قائمتك
-lip_spaces = [
-    "prasu3485/Wav2Lip",
-    "fatma612/Wav2Lip_GPU",
-    "Princejay/Wav2Lip_Lip_Sync",
-    "f4t1ma/Wav2Lip_Talking_Face",
-    "monkcyLong/Wav2Lip"
-]
-raw_video = None
+# 4. تحريك صورتك الشخصية عبر manavkiran07/gradio-lipsync-wav2lip
+print("جاري تحريك صورتك الشخصية...")
+lip_client = Client("manavkiran07/gradio-lipsync-wav2lip", token=HF_TOKEN)
+api_info = lip_client.view_api(return_format="dict")
+ep = list(api_info.get("named_endpoints", {}).keys())[0]
 
-for l_space in lip_spaces:
-    try:
-        print(f"جاري الاتصال بمساحة تحريك الصورة: {l_space}...")
-        lip_client = Client(l_space, token=HF_TOKEN)
-        api_info = lip_client.view_api(return_format="dict")
-        endpoints = list(api_info.get("named_endpoints", {}).keys())
-        for ep in endpoints:
-            try:
-                res = lip_client.predict(
-                    handle_file("face.jpg"),
-                    handle_file(my_voice_audio),
-                    api_name=ep
-                )
-                raw_video = res["video"] if isinstance(res, dict) and "video" in res else (res[0] if isinstance(res, (list, tuple)) else res)
-                if raw_video:
-                    print("تم تحريك الصورة بنجاح من:", l_space)
-                    break
-            except Exception:
-                continue
-        if raw_video:
-            break
-    except Exception as e:
-        print(f"تعذر {l_space}: {e}")
-
-if not raw_video:
-    raise RuntimeError("يرجى التأكد من معاملات Wav2Lip.")
+res = lip_client.predict(
+    handle_file("face.jpg"),
+    handle_file(my_voice_audio),
+    "wav2lip_gan",
+    False,
+    1,
+    0,
+    10,
+    0,
+    0,
+    api_name=ep
+)
+raw_video = res["video"] if isinstance(res, dict) and "video" in res else (res[0] if isinstance(res, (list, tuple)) else res)
+print("تم تحريك الصورة بنجاح!")
 
 # 5. المونتاج النهائي وحفظ الفيديو
 final_video = "final_video.mp4"
