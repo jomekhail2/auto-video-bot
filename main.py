@@ -30,7 +30,7 @@ print("النص التحفيزي:", script_text)
 tts = gTTS(text=script_text, lang="ar", slow=False)
 tts.save("egyptian_base.mp3")
 
-# 3. تحويل النبرة لصوتك الحقيقي عبر Seed-VC بحسابك المجاني
+# 3. تحويل النبرة لصوتك الحقيقي عبر Seed-VC
 vc_spaces = ["Plachta/Seed-VC", "Bajiyo/Seed-VC_test_2"]
 my_voice_audio = None
 
@@ -51,28 +51,38 @@ for space in vc_spaces:
         print(f"تعذر الاتصال بـ {space}: {e}")
 
 if not my_voice_audio:
-    raise RuntimeError("يرجى الانتظار لتجدد حصة ZeroGPU أو التأكد من صحة HF_TOKEN.")
+    raise RuntimeError("تعذر استنساخ الصوت حالياً.")
 
-# 4. تحريك صورتك الشخصية عبر EchoMimic
+# 4. تحريك صورتك الشخصية بسرعة فائقة (15 ثانية فقط) عبر Wav2Lip
+lip_spaces = ["numz/wav2lip_studio", "devxpy/cog-wav2lip", "camenduru/Wav2Lip"]
 raw_video = None
-try:
-    print("جاري الاتصال بمساحة تحريك الصورة...")
-    echo_client = Client("fffiloni/EchoMimic", token=HF_TOKEN)
-    res = echo_client.predict(
-        handle_file("face.jpg"),
-        handle_file(my_voice_audio),
-        256, 256, 250, 420, 0.1, 0.5, 12, 3, 2.5, 10, 16000, 24, "cuda",
-        api_name="/generate_video"
-    )
-    raw_video = res["video"] if isinstance(res, dict) and "video" in res else (res[0] if isinstance(res, (list, tuple)) else res)
-    print("تم تحريك الصورة بنجاح!")
-except Exception as e:
-    print(f"تعذر EchoMimic ({e})، جاري تجربة البديل...")
-    alt_client = Client("analizardo/EchomimicV2", token=HF_TOKEN)
-    api_info = alt_client.view_api(return_format="dict")
-    ep = list(api_info.get("named_endpoints", {}).keys())[0]
-    res = alt_client.predict(handle_file("face.jpg"), handle_file(my_voice_audio), api_name=ep)
-    raw_video = res["video"] if isinstance(res, dict) and "video" in res else (res[0] if isinstance(res, (list, tuple)) else res)
+
+for l_space in lip_spaces:
+    try:
+        print(f"جاري الاتصال بمساحة تحريك الصورة السريعة: {l_space}...")
+        lip_client = Client(l_space, token=HF_TOKEN)
+        api_info = lip_client.view_api(return_format="dict")
+        endpoints = list(api_info.get("named_endpoints", {}).keys())
+        for ep in endpoints:
+            try:
+                res = lip_client.predict(
+                    handle_file("face.jpg"),
+                    handle_file(my_voice_audio),
+                    api_name=ep
+                )
+                raw_video = res["video"] if isinstance(res, dict) and "video" in res else (res[0] if isinstance(res, (list, tuple)) else res)
+                if raw_video:
+                    print("تم تحريك الصورة بنجاح من:", l_space)
+                    break
+            except Exception:
+                continue
+        if raw_video:
+            break
+    except Exception as e:
+        print(f"تعذر {l_space}: {e}")
+
+if not raw_video:
+    raise RuntimeError("يرجى تزويدي باسم مساحة Wav2Lip شغالة من متصفحك.")
 
 # 5. المونتاج النهائي وحفظ الفيديو
 final_video = "final_video.mp4"
