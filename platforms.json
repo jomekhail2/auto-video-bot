@@ -1,0 +1,11 @@
+[
+  {
+    "name": "my_platform",
+    "active": false,
+    "url": "PUT_UPLOAD_ENDPOINT_URL",
+    "token_env": "MY_PLATFORM_TOKEN",
+    "caption_field": "caption",
+    "file_field": "video",
+    "extra_fields": {}
+  }
+]
