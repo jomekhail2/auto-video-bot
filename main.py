@@ -80,7 +80,12 @@ def extract_media_info(result, keys: tuple[str, ...]) -> tuple[str | None, str |
     raise RuntimeError(f"تعذر استخراج مسار الملف الناتج من الاستجابة: {result}")
 
 
-def download_hf_file(space_src: str, remote_path: str | None, remote_url: str | None, dest: str) -> str:
+def resolve_output_file(space_src: str, result, keys: tuple[str, ...], dest: str) -> str:
+    remote_path, remote_url = extract_media_info(result, keys)
+    if remote_path and Path(remote_path).exists():
+        shutil.copy(remote_path, dest)
+        return dest
+
     base = space_src.rstrip("/")
     candidates: list[str] = []
     if remote_url:
@@ -106,10 +111,42 @@ def download_hf_file(space_src: str, remote_path: str | None, remote_url: str | 
                     return dest
         except Exception as exc:
             last_err = exc
-    raise RuntimeError(f"تعذر تنزيل الفيديو من جميع الروابط {candidates}: {last_err}")
+    raise RuntimeError(f"تعذر تنزيل الملف الناتج: {last_err}")
 
 
 def clone_voice(script_text: str) -> str:
+    try:
+        print("جاري استنساخ الصوت عبر محرك k2-fsa/OmniVoice...")
+        omni_client = Client("k2-fsa/OmniVoice", token=HF_TOKEN)
+        api_info = omni_client.view_api(return_format="dict")
+        named = api_info.get("named_endpoints", {})
+        endpoint = next(iter(named.keys()))
+        params = named[endpoint].get("parameters", [])
+
+        args = []
+        for param in params:
+            ptype = str(param.get("python_type", {}).get("type", "")).lower()
+            pname = str(param.get("parameter_name", "")).lower()
+            if "filepath" in ptype or "filedata" in ptype:
+                args.append(handle_file(VOICE_SAMPLE_PATH))
+            elif "text" in pname or "prompt" in pname:
+                args.append(script_text)
+            elif "lang" in pname:
+                args.append("ar")
+            elif param.get("parameter_has_default", False):
+                args.append(param.get("parameter_default"))
+            else:
+                args.append(None)
+
+        result = omni_client.predict(*args, api_name=endpoint)
+        local_path = resolve_output_file(
+            omni_client.src, result, ("path", "value", "url"), CLONED_AUDIO
+        )
+        print("تم توليد الصوت عبر OmniVoice بنجاح")
+        return local_path
+    except Exception as exc:
+        print(f"تعذر استخدام OmniVoice، جاري التحويل إلى Seed-VC: {exc}")
+
     tts = gTTS(text=script_text, lang="ar")
     tts.save(BASE_AUDIO)
 
@@ -134,26 +171,99 @@ def clone_voice(script_text: str) -> str:
     return CLONED_AUDIO
 
 
+def call_sadtalker_space(space_id: str, audio_path: str) -> str:
+    print(f"جاري تجربة مساحة {space_id}...")
+    client = Client(space_id, token=HF_TOKEN)
+    api_info = client.view_api(return_format="dict")
+    named = api_info.get("named_endpoints", {})
+    endpoint = "/test" if "/test" in named else next(iter(named.keys()))
+    params = named[endpoint].get("parameters", [])
+
+    args = []
+    file_count = 0
+    for param in params:
+        ptype = str(param.get("python_type", {}).get("type", "")).lower()
+        pname = str(param.get("parameter_name", "")).lower()
+        if "filepath" in ptype or "filedata" in ptype:
+            if file_count == 0 or "image" in pname or "source" in pname or "pic" in pname:
+                args.append(handle_file(FACE_PATH))
+            elif file_count == 1 or "audio" in pname:
+                args.append(handle_file(audio_path))
+            else:
+                args.append(None)
+            file_count += 1
+        elif param.get("parameter_has_default", False):
+            args.append(param.get("parameter_default"))
+        else:
+            args.append(None)
+
+    result = client.predict(*args, api_name=endpoint)
+    return resolve_output_file(client.src, result, ("video", "path", "value", "url"), LIPSYNC_VIDEO)
+
+
+def build_animated_portrait_fallback(audio_path: str) -> str:
+    print("جاري إنشاء فيديو متحرك لصورتك عبر FFmpeg...")
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-loop",
+        "1",
+        "-i",
+        FACE_PATH,
+        "-i",
+        audio_path,
+        "-vf",
+        "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
+        "zoompan=z='min(zoom+0.0008,1.15)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=25",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-shortest",
+        LIPSYNC_VIDEO,
+    ]
+    subprocess.run(cmd, check=True)
+    return LIPSYNC_VIDEO
+
+
 def generate_lipsync(audio_path: str) -> str:
     print("جاري تحريك ملامح الشخصية...")
-    lip_client = Client(
-        "manavisrani07/gradio-lipsync-wav2lip",
-        token=HF_TOKEN,
-        download_files=False,
-    )
-    result = lip_client.predict(
-        handle_file(FACE_PATH),
-        handle_file(audio_path),
-        "wav2lip_gan",
-        0,
-        10,
-        0,
-        0,
-        1,
-        api_name="/generate",
-    )
-    remote_path, remote_url = extract_media_info(result, ("video", "path", "value", "url"))
-    return download_hf_file(lip_client.src, remote_path, remote_url, LIPSYNC_VIDEO)
+    try:
+        lip_client = Client(
+            "manavisrani07/gradio-lipsync-wav2lip",
+            token=HF_TOKEN,
+            download_files=False,
+        )
+        result = lip_client.predict(
+            handle_file(FACE_PATH),
+            handle_file(audio_path),
+            "wav2lip_gan",
+            0,
+            10,
+            0,
+            0,
+            1,
+            api_name="/generate",
+        )
+        return resolve_output_file(
+            lip_client.src, result, ("video", "path", "value", "url"), LIPSYNC_VIDEO
+        )
+    except Exception as exc:
+        print(f"تخطي wav2lip بسبب: {exc}")
+
+    for space_id in (
+        "vinthony/SadTalker",
+        "John6666/SadTalker",
+        "kevinwang676/SadTalker",
+    ):
+        try:
+            return call_sadtalker_space(space_id, audio_path)
+        except Exception as exc:
+            print(f"تخطي {space_id} بسبب: {exc}")
+
+    return build_animated_portrait_fallback(audio_path)
 
 
 def finalize_vertical_video(raw_video: str, audio_path: str) -> str:
@@ -196,76 +306,3 @@ def upload_multipart(
     for key, value in fields.items():
         body.extend(f"--{boundary}\r\n".encode("utf-8"))
         body.extend(
-            f'Content-Disposition: form-data; name="{key}"\r\n\r\n'.encode("utf-8")
-        )
-        body.extend(f"{value}\r\n".encode("utf-8"))
-
-    filename = os.path.basename(file_path)
-    body.extend(f"--{boundary}\r\n".encode("utf-8"))
-    body.extend(
-        f'Content-Disposition: form-data; name="{file_field}"; filename="{filename}"\r\n'.encode(
-            "utf-8"
-        )
-    )
-    body.extend(b"Content-Type: video/mp4\r\n\r\n")
-    body.extend(Path(file_path).read_bytes())
-    body.extend(f"\r\n--{boundary}--\r\n".encode("utf-8"))
-
-    req_headers = {
-        "Content-Type": f"multipart/form-data; boundary={boundary}",
-        **headers,
-    }
-    req = request.Request(url, data=bytes(body), headers=req_headers, method="POST")
-    with request.urlopen(req, timeout=120) as resp:
-        print(f"HTTP {resp.status} -> {url}")
-
-
-def publish_to_platforms(video_path: str, caption: str) -> None:
-    if not Path(PLATFORMS_PATH).exists():
-        print("لا يوجد ملف platforms.json بعد، تم حفظ الفيديو فقط.")
-        return
-
-    platforms = json.loads(Path(PLATFORMS_PATH).read_text(encoding="utf-8"))
-    for platform in platforms:
-        if not platform.get("active", False):
-            continue
-        name = platform.get("name", "platform")
-        url = platform.get("url", "").strip()
-        if not url:
-            continue
-        token_env = platform.get("token_env", "")
-        token = os.environ.get(token_env, "") if token_env else ""
-        headers = {}
-        if token:
-            header_name = platform.get("auth_header", "Authorization")
-            prefix = platform.get("auth_prefix", "Bearer ")
-            headers[header_name] = f"{prefix}{token}"
-
-        file_field = platform.get("file_field", "video")
-        caption_field = platform.get("caption_field", "caption")
-        extra_fields = platform.get("extra_fields", {})
-        fields = {caption_field: caption, **extra_fields}
-
-        try:
-            upload_multipart(url, headers, fields, file_field, video_path)
-            print(f"تم النشر بنجاح على: {name}")
-        except Exception as exc:
-            print(f"تعذر النشر على {name}: {exc}")
-
-
-def main() -> None:
-    history = load_history()
-    script_text = generate_script(history)
-    print(f"النص التحفيزي: {script_text}")
-
-    audio_path = clone_voice(script_text)
-    raw_video = generate_lipsync(audio_path)
-    final_path = finalize_vertical_video(raw_video, audio_path)
-
-    publish_to_platforms(final_path, script_text)
-    save_history(script_text)
-    print(f"اكتمل إنشاء الفيديو النهائي: {final_path}")
-
-
-if __name__ == "__main__":
-    main()
