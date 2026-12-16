@@ -7,6 +7,7 @@ from gtts import gTTS
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 HF_TOKEN = os.environ.get("HF_TOKEN", "")
+VOICE_REF_TEXT = os.environ.get("VOICE_REF_TEXT", "").strip()
 FACE_PATH, VOICE_SAMPLE_PATH = "face.jpg", "voice.mp3"
 HISTORY_PATH, PLATFORMS_PATH = "history.txt", "platforms.json"
 BASE_AUDIO, CLONED_AUDIO = "base_tts.mp3", "cloned_voice.wav"
@@ -25,7 +26,7 @@ def save_history(text: str) -> None:
 def generate_script(history: list[str]) -> str:
     client = genai.Client(api_key=GEMINI_API_KEY)
     recent = "\n".join(f"- {x}" for x in history[-15:]) or "لا يوجد"
-    prompt = f"اكتب فقرة تحفيزية قصيرة (18 إلى 28 كلمة) باللهجة المصرية بدون إيموجي أو تنسيق وتجنب تكرار:\n{recent}"
+    prompt = f"اكتب جملة تحفيزية قصيرة وواضحة النطق (12 إلى 18 كلمة) باللهجة المصرية البسيطة بدون تشكيل خاطئ أو إيموجي أو علامات ترقيم معقدة وتجنب تكرار:\n{recent}"
     text = (client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt).text or "").strip().replace("*", "").replace('"', "")
     if not text:
         raise RuntimeError("لم يتم توليد نص من Gemini.")
@@ -67,26 +68,63 @@ def save_output(src: str, result, keys: tuple[str, ...], dest: str) -> str:
     raise RuntimeError("تعذر تنزيل الملف الناتج.")
 
 def clone_voice(text: str) -> str:
-    log("جاري توليد الصوت عبر VoiceStudio (omnivoice)...")
-    for cmd in ([sys.executable, "-m", "omnivoice", "--text", text, "--ref_audio", VOICE_SAMPLE_PATH, "--output", CLONED_AUDIO, "--device", "cpu"], ["omnivoice-infer", "--text", text, "--ref-audio", VOICE_SAMPLE_PATH, "--output", CLONED_AUDIO, "--device", "cpu"]):
+    log("جاري توليد الصوت العربي عبر OmniVoice...")
+    extra = ["--ref_text", VOICE_REF_TEXT] if VOICE_REF_TEXT else []
+    extra_dash = ["--ref-text", VOICE_REF_TEXT] if VOICE_REF_TEXT else []
+    cmds = [
+        ["omnivoice-infer", "--text", text, "--ref_audio", VOICE_SAMPLE_PATH, *extra, "--output", CLONED_AUDIO, "--device", "cpu"],
+        ["omnivoice-infer", "--text", text, "--ref-audio", VOICE_SAMPLE_PATH, *extra_dash, "--output", CLONED_AUDIO, "--device", "cpu"],
+        [sys.executable, "-m", "omnivoice", "--text", text, "--ref_audio", VOICE_SAMPLE_PATH, *extra, "--output", CLONED_AUDIO, "--device", "cpu"],
+    ]
+    for cmd in cmds:
         try:
-            subprocess.run(cmd, check=True, timeout=300)
-            if Path(CLONED_AUDIO).exists() and Path(CLONED_AUDIO).stat().st_size > 0:
+            subprocess.run(cmd, check=True, timeout=360)
+            if Path(CLONED_AUDIO).exists() and Path(CLONED_AUDIO).stat().st_size > 1000:
+                log("تم توليد الصوت بنجاح عبر OmniVoice.")
                 return CLONED_AUDIO
         except Exception as exc:
-            log(f"تخطي أمر محلي: {exc}")
-    gTTS(text=text, lang="ar").save(BASE_AUDIO)
-    vc = Client("Plachta/Seed-VC", token=HF_TOKEN or None)
-    lp, _ = extract_media(vc.predict(handle_file(BASE_AUDIO), handle_file(VOICE_SAMPLE_PATH), 25, 1.0, 0.7, False, True, 0, api_name="/predict_1"), ("path", "value", "url"))
+            log(f"تخطي صيغة OmniVoice: {exc}")
+    gTTS(text=text, lang="ar", slow=False).save(BASE_AUDIO)
+    vc = Client("Plachta/Seed-VC", token=HF_TOKEN or None, httpx_kwargs={"timeout": 180.0})
+    res = vc.predict(handle_file(BASE_AUDIO), handle_file(VOICE_SAMPLE_PATH), 30, 1.0, 0.7, False, True, 0, api_name="/predict_1")
+    lp, _ = extract_media(res, ("path", "value", "url"))
     shutil.copy(lp, CLONED_AUDIO)
-    log("تم استنساخ الصوت بنجاح.")
+    log("تم توليد الصوت عبر Seed-VC.")
     return CLONED_AUDIO
 
+def run_space_lipsync(space_id: str, audio: str) -> str:
+    log(f"جاري تحريك الوجه والشفاه عبر: {space_id}")
+    cl = Client(space_id, token=HF_TOKEN or None, httpx_kwargs={"timeout": 180.0})
+    named = cl.view_api(return_format="dict").get("named_endpoints", {})
+    ep = next((k for k in ("/generate", "/process", "/predict", "/test") if k in named), next(iter(named)))
+    args, fc = [], 0
+    for p in named[ep].get("parameters", []):
+        pt = str(p.get("python_type", {}).get("type", "")).lower()
+        pn = str(p.get("parameter_name", "")).lower()
+        if "filepath" in pt or "filedata" in pt:
+            if fc == 0 or any(w in pn for w in ("image", "img", "face", "video", "source", "ref")):
+                args.append(handle_file(FACE_PATH))
+            elif fc == 1 or "audio" in pn or "voice" in pn:
+                args.append(handle_file(audio))
+            else:
+                args.append(None)
+            fc += 1
+        elif p.get("parameter_has_default"):
+            args.append(p.get("parameter_default"))
+        else:
+            args.append(None)
+    return save_output(cl.src, cl.predict(*args, api_name=ep), ("video", "path", "value", "url"), LIPSYNC_VIDEO)
+
 def generate_video(audio: str) -> str:
-    log("جاري إنشاء الفيديو المتحرك لصورتك عبر FFmpeg...")
-    vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0008,1.15)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=25"
-    subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", FACE_PATH, "-i", audio, "-vf", vf, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", LIPSYNC_VIDEO], check=True)
-    return LIPSYNC_VIDEO
+    for sid in ("fffiloni/EchoMimic", "manavisrani07/gradio-lipsync-wav2lip", "Uniaff/mainmainmina"):
+        try:
+            out = run_space_lipsync(sid, audio)
+            if Path(out).exists() and Path(out).stat().st_size > 10000:
+                log(f"نجح تحريك الوجه والشفاه عبر {sid}")
+                return out
+        except Exception as exc:
+            log(f"تخطي {sid}: {exc}")
+    raise RuntimeError("تعذرت جميع مساحات تحريك الوجه والشفاه مؤقتاً، أعد المحاولة في التشغيل القادم.")
 
 def publish_all(video_path: str, caption: str) -> None:
     if not Path(PLATFORMS_PATH).exists():
@@ -114,7 +152,7 @@ def main() -> None:
     log(f"النص: {script}")
     audio = clone_voice(script)
     raw = generate_video(audio)
-    shutil.copy(raw, FINAL_VIDEO)
+    subprocess.run(["ffmpeg", "-y", "-i", raw, "-i", audio, "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920", "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", FINAL_VIDEO], check=True)
     publish_all(FINAL_VIDEO, script)
     save_history(script)
     log(f"تم إنشاء الفيديو النهائي: {FINAL_VIDEO}")
