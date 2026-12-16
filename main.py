@@ -58,26 +58,72 @@ def generate_script(history: list[str]) -> str:
     return text
 
 
+def call_gradio_dynamic(
+    client: Client,
+    preferred_endpoints: list[str],
+    values: list,
+):
+    api_info = client.view_api(return_format="dict")
+    named = api_info.get("named_endpoints", {})
+
+    endpoint = None
+    for name in preferred_endpoints:
+        if name in named:
+            endpoint = name
+            break
+    if endpoint is None and named:
+        endpoint = next(iter(named.keys()))
+
+    if endpoint is None:
+        return client.predict(*values)
+
+    params = named[endpoint].get("parameters", [])
+    args = []
+    for idx, param in enumerate(params):
+        if idx < len(values):
+            args.append(values[idx])
+        elif param.get("parameter_has_default", False):
+            args.append(param.get("parameter_default"))
+        else:
+            args.append(None)
+
+    return client.predict(*args, api_name=endpoint)
+
+
+def extract_media_path(result, keys: tuple[str, ...]) -> str:
+    items = result if isinstance(result, (list, tuple)) else [result]
+    for item in reversed(items):
+        if isinstance(item, str) and item:
+            return item
+        if isinstance(item, dict):
+            for key in keys:
+                val = item.get(key)
+                if isinstance(val, str) and val:
+                    return val
+    raise RuntimeError(f"تعذر استخراج مسار الملف الناتج من الاستجابة: {result}")
+
+
 def clone_voice(script_text: str) -> str:
     tts = gTTS(text=script_text, lang="ar")
     tts.save(BASE_AUDIO)
 
     print("جاري الاتصال بمساحة Plachta/Seed-VC...")
     vc_client = Client("Plachta/Seed-VC", token=HF_TOKEN)
-    result = vc_client.predict(
-        source_audio_path=handle_file(BASE_AUDIO),
-        target_audio_path=handle_file(VOICE_SAMPLE_PATH),
-        diffusion_steps=25,
-        length_adjust=1.0,
-        inference_cfg_rate=0.7,
-        f0_condition=False,
-        auto_f0_adjust=True,
-        pitch_shift=0,
-        api_name="/predict",
+    result = call_gradio_dynamic(
+        vc_client,
+        ["/predict", "/predict_1"],
+        [
+            handle_file(BASE_AUDIO),
+            handle_file(VOICE_SAMPLE_PATH),
+            25,
+            1.0,
+            0.7,
+            False,
+            True,
+            0,
+        ],
     )
-    out_audio = result[1] if isinstance(result, (list, tuple)) else result
-    if isinstance(out_audio, dict):
-        out_audio = out_audio.get("path") or out_audio.get("value")
+    out_audio = extract_media_path(result, ("path", "value", "url"))
     shutil.copy(out_audio, CLONED_AUDIO)
     print("تم استنساخ الصوت بنجاح من Plachta/Seed-VC")
     return CLONED_AUDIO
@@ -86,14 +132,18 @@ def clone_voice(script_text: str) -> str:
 def generate_lipsync(audio_path: str) -> str:
     print("جاري تحريك ملامح الشخصية...")
     lip_client = Client("manavisrani07/gradio-lipsync-wav2lip", token=HF_TOKEN)
-    result = lip_client.predict(
-        video=handle_file(FACE_PATH),
-        audio=handle_file(audio_path),
-        api_name="/predict",
+    result = call_gradio_dynamic(
+        lip_client,
+        ["/predict", "/generate"],
+        [
+            handle_file(FACE_PATH),
+            handle_file(audio_path),
+            "wav2lip_gan",
+            False,
+            1,
+        ],
     )
-    video_file = result[0] if isinstance(result, (list, tuple)) else result
-    if isinstance(video_file, dict):
-        video_file = video_file.get("video") or video_file.get("path")
+    video_file = extract_media_path(result, ("video", "path", "value", "url"))
     shutil.copy(video_file, LIPSYNC_VIDEO)
     return LIPSYNC_VIDEO
 
