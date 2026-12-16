@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from urllib import request
 
@@ -10,7 +11,7 @@ from gradio_client import Client, handle_file
 from gtts import gTTS
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
-HF_TOKEN = os.environ["HF_TOKEN"]
+HF_TOKEN = os.environ.get("HF_TOKEN", "")
 
 FACE_PATH = "face.jpg"
 VOICE_SAMPLE_PATH = "voice.mp3"
@@ -58,6 +59,46 @@ def generate_script(history: list[str]) -> str:
     return text
 
 
+def run_local_omnivoice(script_text: str) -> str:
+    print("جاري توليد الصوت محلياً عبر محرك VoiceStudio (omnivoice)...")
+    attempts = [
+        [
+            sys.executable,
+            "-m",
+            "omnivoice",
+            "--text",
+            script_text,
+            "--ref_audio",
+            VOICE_SAMPLE_PATH,
+            "--output",
+            CLONED_AUDIO,
+            "--device",
+            "cpu",
+        ],
+        [
+            "omnivoice-infer",
+            "--text",
+            script_text,
+            "--ref-audio",
+            VOICE_SAMPLE_PATH,
+            "--output",
+            CLONED_AUDIO,
+            "--device",
+            "cpu",
+        ],
+    ]
+    last_err: Exception | None = None
+    for cmd in attempts:
+        try:
+            subprocess.run(cmd, check=True, timeout=600)
+            if Path(CLONED_AUDIO).exists() and Path(CLONED_AUDIO).stat().st_size > 0:
+                print("تم توليد الصوت عبر محرك VoiceStudio المحلي بنجاح")
+                return CLONED_AUDIO
+        except Exception as exc:
+            last_err = exc
+    raise RuntimeError(f"تعذر تشغيل omnivoice المحلي: {last_err}")
+
+
 def extract_media_info(result, keys: tuple[str, ...]) -> tuple[str | None, str | None]:
     items = result if isinstance(result, (list, tuple)) else [result]
     for item in reversed(items):
@@ -99,7 +140,7 @@ def resolve_output_file(space_src: str, result, keys: tuple[str, ...], dest: str
         candidates.append(f"{base}/file={remote_path}")
         candidates.append(f"{base}/file={clean_path}")
 
-    headers = {"Authorization": f"Bearer {HF_TOKEN}"}
+    headers = {"Authorization": f"Bearer {HF_TOKEN}"} if HF_TOKEN else {}
     last_err: Exception | None = None
     for url in dict.fromkeys(candidates):
         try:
@@ -116,8 +157,12 @@ def resolve_output_file(space_src: str, result, keys: tuple[str, ...], dest: str
 
 def clone_voice(script_text: str) -> str:
     try:
-        print("جاري استنساخ الصوت عبر محرك k2-fsa/OmniVoice...")
-        omni_client = Client("k2-fsa/OmniVoice", token=HF_TOKEN)
+        return run_local_omnivoice(script_text)
+    except Exception as exc:
+        print(f"التحويل إلى المساحة السحابية k2-fsa/OmniVoice بسبب: {exc}")
+
+    try:
+        omni_client = Client("k2-fsa/OmniVoice", token=HF_TOKEN or None)
         api_info = omni_client.view_api(return_format="dict")
         named = api_info.get("named_endpoints", {})
         endpoint = next(iter(named.keys()))
@@ -139,19 +184,15 @@ def clone_voice(script_text: str) -> str:
                 args.append(None)
 
         result = omni_client.predict(*args, api_name=endpoint)
-        local_path = resolve_output_file(
+        return resolve_output_file(
             omni_client.src, result, ("path", "value", "url"), CLONED_AUDIO
         )
-        print("تم توليد الصوت عبر OmniVoice بنجاح")
-        return local_path
     except Exception as exc:
-        print(f"تعذر استخدام OmniVoice، جاري التحويل إلى Seed-VC: {exc}")
+        print(f"التحويل إلى Plachta/Seed-VC بسبب: {exc}")
 
     tts = gTTS(text=script_text, lang="ar")
     tts.save(BASE_AUDIO)
-
-    print("جاري الاتصال بمساحة Plachta/Seed-VC...")
-    vc_client = Client("Plachta/Seed-VC", token=HF_TOKEN)
+    vc_client = Client("Plachta/Seed-VC", token=HF_TOKEN or None)
     result = vc_client.predict(
         handle_file(BASE_AUDIO),
         handle_file(VOICE_SAMPLE_PATH),
@@ -167,13 +208,11 @@ def clone_voice(script_text: str) -> str:
     if not local_path:
         raise RuntimeError(f"لم يُرجع Seed-VC مساراً محلياً: {result}")
     shutil.copy(local_path, CLONED_AUDIO)
-    print("تم استنساخ الصوت بنجاح من Plachta/Seed-VC")
     return CLONED_AUDIO
 
 
 def call_sadtalker_space(space_id: str, audio_path: str) -> str:
-    print(f"جاري تجربة مساحة {space_id}...")
-    client = Client(space_id, token=HF_TOKEN)
+    client = Client(space_id, token=HF_TOKEN or None)
     api_info = client.view_api(return_format="dict")
     named = api_info.get("named_endpoints", {})
     endpoint = "/test" if "/test" in named else next(iter(named.keys()))
@@ -198,11 +237,12 @@ def call_sadtalker_space(space_id: str, audio_path: str) -> str:
             args.append(None)
 
     result = client.predict(*args, api_name=endpoint)
-    return resolve_output_file(client.src, result, ("video", "path", "value", "url"), LIPSYNC_VIDEO)
+    return resolve_output_file(
+        client.src, result, ("video", "path", "value", "url"), LIPSYNC_VIDEO
+    )
 
 
 def build_animated_portrait_fallback(audio_path: str) -> str:
-    print("جاري إنشاء فيديو متحرك لصورتك عبر FFmpeg...")
     cmd = [
         "ffmpeg",
         "-y",
@@ -229,30 +269,6 @@ def build_animated_portrait_fallback(audio_path: str) -> str:
 
 
 def generate_lipsync(audio_path: str) -> str:
-    print("جاري تحريك ملامح الشخصية...")
-    try:
-        lip_client = Client(
-            "manavisrani07/gradio-lipsync-wav2lip",
-            token=HF_TOKEN,
-            download_files=False,
-        )
-        result = lip_client.predict(
-            handle_file(FACE_PATH),
-            handle_file(audio_path),
-            "wav2lip_gan",
-            0,
-            10,
-            0,
-            0,
-            1,
-            api_name="/generate",
-        )
-        return resolve_output_file(
-            lip_client.src, result, ("video", "path", "value", "url"), LIPSYNC_VIDEO
-        )
-    except Exception as exc:
-        print(f"تخطي wav2lip بسبب: {exc}")
-
     for space_id in (
         "vinthony/SadTalker",
         "John6666/SadTalker",
@@ -262,7 +278,6 @@ def generate_lipsync(audio_path: str) -> str:
             return call_sadtalker_space(space_id, audio_path)
         except Exception as exc:
             print(f"تخطي {space_id} بسبب: {exc}")
-
     return build_animated_portrait_fallback(audio_path)
 
 
@@ -293,16 +308,3 @@ def finalize_vertical_video(raw_video: str, audio_path: str) -> str:
     return FINAL_VIDEO
 
 
-def upload_multipart(
-    url: str,
-    headers: dict[str, str],
-    fields: dict[str, str],
-    file_field: str,
-    file_path: str,
-) -> None:
-    boundary = "----AutoMotivationalBoundary7MA4YWxkTrZu0gW"
-    body = bytearray()
-
-    for key, value in fields.items():
-        body.extend(f"--{boundary}\r\n".encode("utf-8"))
-        body.extend(
