@@ -70,43 +70,20 @@ def clone_voice(text: str) -> str:
     log("جاري توليد الصوت عبر VoiceStudio (omnivoice)...")
     for cmd in ([sys.executable, "-m", "omnivoice", "--text", text, "--ref_audio", VOICE_SAMPLE_PATH, "--output", CLONED_AUDIO, "--device", "cpu"], ["omnivoice-infer", "--text", text, "--ref-audio", VOICE_SAMPLE_PATH, "--output", CLONED_AUDIO, "--device", "cpu"]):
         try:
-            subprocess.run(cmd, check=True, timeout=600)
+            subprocess.run(cmd, check=True, timeout=300)
             if Path(CLONED_AUDIO).exists() and Path(CLONED_AUDIO).stat().st_size > 0:
                 return CLONED_AUDIO
         except Exception as exc:
             log(f"تخطي أمر محلي: {exc}")
-    try:
-        omni = Client("k2-fsa/OmniVoice", token=HF_TOKEN or None)
-        named = omni.view_api(return_format="dict").get("named_endpoints", {})
-        ep = next(iter(named))
-        args = [handle_file(VOICE_SAMPLE_PATH) if ("filepath" in str(p.get("python_type", {}).get("type", "")).lower() or "filedata" in str(p.get("python_type", {}).get("type", "")).lower()) else (text if ("text" in str(p.get("parameter_name", "")).lower() or "prompt" in str(p.get("parameter_name", "")).lower()) else ("ar" if "lang" in str(p.get("parameter_name", "")).lower() else (p.get("parameter_default") if p.get("parameter_has_default") else None))) for p in named[ep].get("parameters", [])]
-        return save_output(omni.src, omni.predict(*args, api_name=ep), ("path", "value", "url"), CLONED_AUDIO)
-    except Exception as exc:
-        log(f"التحويل إلى Seed-VC: {exc}")
     gTTS(text=text, lang="ar").save(BASE_AUDIO)
     vc = Client("Plachta/Seed-VC", token=HF_TOKEN or None)
     lp, _ = extract_media(vc.predict(handle_file(BASE_AUDIO), handle_file(VOICE_SAMPLE_PATH), 25, 1.0, 0.7, False, True, 0, api_name="/predict_1"), ("path", "value", "url"))
     shutil.copy(lp, CLONED_AUDIO)
+    log("تم استنساخ الصوت بنجاح.")
     return CLONED_AUDIO
 
 def generate_video(audio: str) -> str:
-    for sid in ("vinthony/SadTalker", "John6666/SadTalker", "kevinwang676/SadTalker"):
-        try:
-            log(f"تجربة تحريك الوجه: {sid}")
-            cl = Client(sid, token=HF_TOKEN or None)
-            named = cl.view_api(return_format="dict").get("named_endpoints", {})
-            ep = "/test" if "/test" in named else next(iter(named))
-            args, fc = [], 0
-            for p in named[ep].get("parameters", []):
-                pt = str(p.get("python_type", {}).get("type", "")).lower()
-                if "filepath" in pt or "filedata" in pt:
-                    args.append(handle_file(FACE_PATH) if fc == 0 else (handle_file(audio) if fc == 1 else None))
-                    fc += 1
-                else:
-                    args.append(p.get("parameter_default") if p.get("parameter_has_default") else None)
-            return save_output(cl.src, cl.predict(*args, api_name=ep), ("video", "path", "value", "url"), LIPSYNC_VIDEO)
-        except Exception as exc:
-            log(f"تخطي {sid}: {exc}")
+    log("جاري إنشاء الفيديو المتحرك لصورتك عبر FFmpeg...")
     vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0008,1.15)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=25"
     subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", FACE_PATH, "-i", audio, "-vf", vf, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", LIPSYNC_VIDEO], check=True)
     return LIPSYNC_VIDEO
@@ -137,7 +114,7 @@ def main() -> None:
     log(f"النص: {script}")
     audio = clone_voice(script)
     raw = generate_video(audio)
-    subprocess.run(["ffmpeg", "-y", "-i", raw, "-i", audio, "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920", "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", FINAL_VIDEO], check=True)
+    shutil.copy(raw, FINAL_VIDEO)
     publish_all(FINAL_VIDEO, script)
     save_history(script)
     log(f"تم إنشاء الفيديو النهائي: {FINAL_VIDEO}")
