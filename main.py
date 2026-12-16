@@ -49,7 +49,7 @@ def generate_script(history: list[str]) -> str:
         f"{recent}"
     )
     response = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         contents=prompt,
     )
     text = (response.text or "").strip().replace("*", "").replace('"', "")
@@ -125,25 +125,38 @@ def finalize_vertical_video(raw_video: str, audio_path: str) -> str:
     return FINAL_VIDEO
 
 
-def upload_multipart(url: str, headers: dict[str, str], fields: dict[str, str], file_field: str, file_path: str) -> None:
+def upload_multipart(
+    url: str,
+    headers: dict[str, str],
+    fields: dict[str, str],
+    file_field: str,
+    file_path: str,
+) -> None:
     boundary = "----AutoMotivationalBoundary7MA4YWxkTrZu0gW"
     body = bytearray()
 
     for key, value in fields.items():
         body.extend(f"--{boundary}\r\n".encode("utf-8"))
-        body.extend(f'Content-Disposition: form-data; name="{key}"\r\n\r\n'.encode("utf-8"))
+        body.extend(
+            f'Content-Disposition: form-data; name="{key}"\r\n\r\n'.encode("utf-8")
+        )
         body.extend(f"{value}\r\n".encode("utf-8"))
 
     filename = os.path.basename(file_path)
     body.extend(f"--{boundary}\r\n".encode("utf-8"))
     body.extend(
-        f'Content-Disposition: form-data; name="{file_field}"; filename="{filename}"\r\n'.encode("utf-8")
+        f'Content-Disposition: form-data; name="{file_field}"; filename="{filename}"\r\n'.encode(
+            "utf-8"
+        )
     )
     body.extend(b"Content-Type: video/mp4\r\n\r\n")
     body.extend(Path(file_path).read_bytes())
     body.extend(f"\r\n--{boundary}--\r\n".encode("utf-8"))
 
-    req_headers = {"Content-Type": f"multipart/form-data; boundary={boundary}", **headers}
+    req_headers = {
+        "Content-Type": f"multipart/form-data; boundary={boundary}",
+        **headers,
+    }
     req = request.Request(url, data=bytes(body), headers=req_headers, method="POST")
     with request.urlopen(req, timeout=120) as resp:
         print(f"HTTP {resp.status} -> {url}")
