@@ -94,9 +94,13 @@ def clone_voice(text: str) -> str:
 
 def run_space_lipsync(space_id: str, audio: str) -> str:
     log(f"جاري تحريك الوجه والشفاه عبر: {space_id}")
-    cl = Client(space_id, token=HF_TOKEN or None, httpx_kwargs={"timeout": 180.0})
+    cl = Client(space_id, token=HF_TOKEN or None, httpx_kwargs={"timeout": 240.0})
+    if space_id == "manavisrani07/gradio-lipsync-wav2lip":
+        res = cl.predict(handle_file(FACE_PATH), handle_file(audio), "wav2lip_gan", 0, 10, 0, 0, 1, api_name="/generate")
+        return save_output(cl.src, res, ("video", "path", "value", "url"), LIPSYNC_VIDEO)
     named = cl.view_api(return_format="dict").get("named_endpoints", {})
-    ep = next((k for k in ("/generate", "/process", "/predict", "/test") if k in named), next(iter(named)))
+    ep = next((k for k in ("/process", "/generate", "/predict", "/test") if k in named), next(iter(named)))
+    overrides = {"length": 180, "steps": 15, "width": 512, "height": 512, "fps": 24, "checkpoint": "wav2lip_gan", "device": "cuda"}
     args, fc = [], 0
     for p in named[ep].get("parameters", []):
         pt = str(p.get("python_type", {}).get("type", "")).lower()
@@ -109,6 +113,8 @@ def run_space_lipsync(space_id: str, audio: str) -> str:
             else:
                 args.append(None)
             fc += 1
+        elif pn in overrides:
+            args.append(overrides[pn])
         elif p.get("parameter_has_default"):
             args.append(p.get("parameter_default"))
         else:
@@ -116,7 +122,7 @@ def run_space_lipsync(space_id: str, audio: str) -> str:
     return save_output(cl.src, cl.predict(*args, api_name=ep), ("video", "path", "value", "url"), LIPSYNC_VIDEO)
 
 def generate_video(audio: str) -> str:
-    for sid in ("fffiloni/EchoMimic", "manavisrani07/gradio-lipsync-wav2lip", "Uniaff/mainmainmina"):
+    for sid in ("manavisrani07/gradio-lipsync-wav2lip", "fffiloni/EchoMimic"):
         try:
             out = run_space_lipsync(sid, audio)
             if Path(out).exists() and Path(out).stat().st_size > 10000:
@@ -124,7 +130,7 @@ def generate_video(audio: str) -> str:
                 return out
         except Exception as exc:
             log(f"تخطي {sid}: {exc}")
-    raise RuntimeError("تعذرت جميع مساحات تحريك الوجه والشفاه مؤقتاً، أعد المحاولة في التشغيل القادم.")
+    raise RuntimeError("تعذرت مساحات تحريك الوجه والشفاه مؤقتاً، أعد المحاولة بعد انتهاء فترة انتظار ZeroGPU.")
 
 def publish_all(video_path: str, caption: str) -> None:
     if not Path(PLATFORMS_PATH).exists():
