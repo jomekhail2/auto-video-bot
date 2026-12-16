@@ -27,33 +27,12 @@ def save_history(script_text: str) -> None:
 def generate_script(history: list[str]) -> str:
     client = genai.Client(api_key=GEMINI_API_KEY)
     recent = "\n".join(f"- {item}" for item in history[-15:]) or "لا يوجد"
-    prompt = (
-        "اكتب فقرة تحفيزية وتشجيعية قصيرة جداً (من 18 إلى 28 كلمة) باللهجة المصرية "
-        "بأسلوب خطابي صادق ومباشر بدون إيموجي أو علامات تنسيق أو مقدمات، "
-        f"وتجنب تكرار الأفكار السابقة التالية:\n{recent}"
-    )
+    prompt = f"اكتب فقرة تحفيزية وتشجيعية قصيرة جداً (من 18 إلى 28 كلمة) باللهجة المصرية بأسلوب خطابي صادق ومباشر بدون إيموجي أو علامات تنسيق أو مقدمات، وتجنب تكرار الأفكار السابقة التالية:\n{recent}"
     resp = client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt)
     text = (resp.text or "").strip().replace("*", "").replace('"', "")
     if not text:
         raise RuntimeError("لم يتم توليد نص من Gemini.")
     return text
-
-def run_local_omnivoice(script_text: str) -> str:
-    log("جاري توليد الصوت محلياً عبر محرك VoiceStudio (omnivoice)...")
-    cmds = [
-        [sys.executable, "-m", "omnivoice", "--text", script_text, "--ref_audio", VOICE_SAMPLE_PATH, "--output", CLONED_AUDIO, "--device", "cpu"],
-        ["omnivoice-infer", "--text", script_text, "--ref-audio", VOICE_SAMPLE_PATH, "--output", CLONED_AUDIO, "--device", "cpu"],
-    ]
-    last_err = None
-    for cmd in cmds:
-        try:
-            subprocess.run(cmd, check=True, timeout=600)
-            if Path(CLONED_AUDIO).exists() and Path(CLONED_AUDIO).stat().st_size > 0:
-                log("تم توليد الصوت عبر محرك VoiceStudio المحلي بنجاح")
-                return CLONED_AUDIO
-        except Exception as exc:
-            last_err = exc
-    raise RuntimeError(f"تعذر تشغيل omnivoice المحلي: {last_err}")
 
 def extract_media_info(result, keys: tuple[str, ...]) -> tuple[str | None, str | None]:
     items = result if isinstance(result, (list, tuple)) else [result]
@@ -74,20 +53,14 @@ def resolve_output_file(space_src: str, result, keys: tuple[str, ...], dest: str
     if remote_path and Path(remote_path).exists():
         shutil.copy(remote_path, dest)
         return dest
-    base = space_src.rstrip("/")
-    candidates = []
+    base, candidates = space_src.rstrip("/"), []
     if remote_url:
         candidates.append(remote_url)
         if "/file=" in remote_url and "/gradio_api/file=" not in remote_url:
             candidates.append(remote_url.replace("/file=", "/gradio_api/file=", 1))
     if remote_path:
         clean = remote_path.lstrip("/")
-        candidates += [
-            f"{base}/gradio_api/file={remote_path}",
-            f"{base}/gradio_api/file={clean}",
-            f"{base}/file={remote_path}",
-            f"{base}/file={clean}",
-        ]
+        candidates += [f"{base}/gradio_api/file={remote_path}", f"{base}/gradio_api/file={clean}", f"{base}/file={remote_path}", f"{base}/file={clean}"]
     headers = {"Authorization": f"Bearer {HF_TOKEN}"} if HF_TOKEN else {}
     last_err = None
     for url in dict.fromkeys(candidates):
@@ -102,10 +75,15 @@ def resolve_output_file(space_src: str, result, keys: tuple[str, ...], dest: str
     raise RuntimeError(f"تعذر تنزيل الملف الناتج: {last_err}")
 
 def clone_voice(script_text: str) -> str:
-    try:
-        return run_local_omnivoice(script_text)
-    except Exception as exc:
-        log(f"التحويل إلى k2-fsa/OmniVoice بسبب: {exc}")
+    log("جاري توليد الصوت عبر محرك VoiceStudio (omnivoice)...")
+    for cmd in ([sys.executable, "-m", "omnivoice", "--text", script_text, "--ref_audio", VOICE_SAMPLE_PATH, "--output", CLONED_AUDIO, "--device", "cpu"], ["omnivoice-infer", "--text", script_text, "--ref-audio", VOICE_SAMPLE_PATH, "--output", CLONED_AUDIO, "--device", "cpu"]):
+        try:
+            subprocess.run(cmd, check=True, timeout=600)
+            if Path(CLONED_AUDIO).exists() and Path(CLONED_AUDIO).stat().st_size > 0:
+                log("تم توليد الصوت عبر محرك VoiceStudio المحلي بنجاح")
+                return CLONED_AUDIO
+        except Exception as exc:
+            log(f"تخطي أمر محلي بسبب: {exc}")
     try:
         omni = Client("k2-fsa/OmniVoice", token=HF_TOKEN or None)
         named = omni.view_api(return_format="dict").get("named_endpoints", {})
@@ -134,34 +112,25 @@ def clone_voice(script_text: str) -> str:
     shutil.copy(local_path, CLONED_AUDIO)
     return CLONED_AUDIO
 
-def call_sadtalker_space(space_id: str, audio_path: str) -> str:
-    client = Client(space_id, token=HF_TOKEN or None)
-    named = client.view_api(return_format="dict").get("named_endpoints", {})
-    ep = "/test" if "/test" in named else next(iter(named.keys()))
-    args, fcount = [], 0
-    for p in named[ep].get("parameters", []):
-        ptype = str(p.get("python_type", {}).get("type", "")).lower()
-        pname = str(p.get("parameter_name", "")).lower()
-        if "filepath" in ptype or "filedata" in ptype:
-            if fcount == 0 or "image" in pname or "source" in pname or "pic" in pname:
-                args.append(handle_file(FACE_PATH))
-            elif fcount == 1 or "audio" in pname:
-                args.append(handle_file(audio_path))
-            else:
-                args.append(None)
-            fcount += 1
-        else:
-            args.append(p.get("parameter_default") if p.get("parameter_has_default") else None)
-    return resolve_output_file(client.src, client.predict(*args, api_name=ep), ("video", "path", "value", "url"), LIPSYNC_VIDEO)
-
 def generate_lipsync(audio_path: str) -> str:
     for space_id in ("vinthony/SadTalker", "John6666/SadTalker", "kevinwang676/SadTalker"):
         try:
             log(f"جاري تجربة مساحة تحريك الوجه: {space_id}")
-            return call_sadtalker_space(space_id, audio_path)
+            client = Client(space_id, token=HF_TOKEN or None)
+            named = client.view_api(return_format="dict").get("named_endpoints", {})
+            ep = "/test" if "/test" in named else next(iter(named.keys()))
+            args, fcount = [], 0
+            for p in named[ep].get("parameters", []):
+                ptype = str(p.get("python_type", {}).get("type", "")).lower()
+                pname = str(p.get("parameter_name", "")).lower()
+                if "filepath" in ptype or "filedata" in ptype:
+                    args.append(handle_file(FACE_PATH) if (fcount == 0 or "image" in pname or "source" in pname or "pic" in pname) else (handle_file(audio_path) if (fcount == 1 or "audio" in pname) else None))
+                    fcount += 1
+                else:
+                    args.append(p.get("parameter_default") if p.get("parameter_has_default") else None)
+            return resolve_output_file(client.src, client.predict(*args, api_name=ep), ("video", "path", "value", "url"), LIPSYNC_VIDEO)
         except Exception as exc:
             log(f"تخطي {space_id} بسبب: {exc}")
-    log("جاري تجهيز الفيديو المتحرك لصورتك عبر FFmpeg...")
     vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0008,1.15)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=25"
     subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", FACE_PATH, "-i", audio_path, "-vf", vf, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", LIPSYNC_VIDEO], check=True)
     return LIPSYNC_VIDEO
@@ -192,3 +161,16 @@ def publish_to_platforms(video_path: str, caption: str) -> None:
             continue
         token = os.environ.get(p.get("token_env", ""), "") if p.get("token_env") else ""
         headers = {p.get("auth_header", "Authorization"): f"{p.get('auth_prefix', 'Bearer ')}{token}"} if token else {}
+        fields = {p.get("caption_field", "caption"): caption, **p.get("extra_fields", {})}
+        try:
+            upload_multipart(p["url"].strip(), headers, fields, p.get("file_field", "video"), video_path)
+            log(f"تم النشر بنجاح على: {p.get('name', 'platform')}")
+        except Exception as exc:
+            log(f"تعذر النشر على {p.get('name', 'platform')}: {exc}")
+
+def main() -> None:
+    log("بدء تشغيل نظام الفيديو التحفيزي التلقائي...")
+    script_text = generate_script(load_history())
+    log(f"النص التحفيزي: {script_text}")
+    audio_path = clone_voice(script_text)
+    raw_video = generate_lipsync(audio_path)
