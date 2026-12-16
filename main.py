@@ -24,6 +24,10 @@ LIPSYNC_VIDEO = "lipsync_raw.mp4"
 FINAL_VIDEO = "final_video.mp4"
 
 
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
 def load_history() -> list[str]:
     if not Path(HISTORY_PATH).exists():
         return []
@@ -60,7 +64,7 @@ def generate_script(history: list[str]) -> str:
 
 
 def run_local_omnivoice(script_text: str) -> str:
-    print("جاري توليد الصوت محلياً عبر محرك VoiceStudio (omnivoice)...")
+    log("جاري توليد الصوت محلياً عبر محرك VoiceStudio (omnivoice)...")
     attempts = [
         [
             sys.executable,
@@ -92,7 +96,7 @@ def run_local_omnivoice(script_text: str) -> str:
         try:
             subprocess.run(cmd, check=True, timeout=600)
             if Path(CLONED_AUDIO).exists() and Path(CLONED_AUDIO).stat().st_size > 0:
-                print("تم توليد الصوت عبر محرك VoiceStudio المحلي بنجاح")
+                log("تم توليد الصوت عبر محرك VoiceStudio المحلي بنجاح")
                 return CLONED_AUDIO
         except Exception as exc:
             last_err = exc
@@ -159,7 +163,7 @@ def clone_voice(script_text: str) -> str:
     try:
         return run_local_omnivoice(script_text)
     except Exception as exc:
-        print(f"التحويل إلى المساحة السحابية k2-fsa/OmniVoice بسبب: {exc}")
+        log(f"التحويل إلى المساحة السحابية k2-fsa/OmniVoice بسبب: {exc}")
 
     try:
         omni_client = Client("k2-fsa/OmniVoice", token=HF_TOKEN or None)
@@ -188,7 +192,7 @@ def clone_voice(script_text: str) -> str:
             omni_client.src, result, ("path", "value", "url"), CLONED_AUDIO
         )
     except Exception as exc:
-        print(f"التحويل إلى Plachta/Seed-VC بسبب: {exc}")
+        log(f"التحويل إلى Plachta/Seed-VC بسبب: {exc}")
 
     tts = gTTS(text=script_text, lang="ar")
     tts.save(BASE_AUDIO)
@@ -243,6 +247,7 @@ def call_sadtalker_space(space_id: str, audio_path: str) -> str:
 
 
 def build_animated_portrait_fallback(audio_path: str) -> str:
+    log("جاري تجهيز الفيديو المتحرك لصورتك عبر FFmpeg...")
     cmd = [
         "ffmpeg",
         "-y",
@@ -275,9 +280,10 @@ def generate_lipsync(audio_path: str) -> str:
         "kevinwang676/SadTalker",
     ):
         try:
+            log(f"جاري تجربة مساحة تحريك الوجه: {space_id}")
             return call_sadtalker_space(space_id, audio_path)
         except Exception as exc:
-            print(f"تخطي {space_id} بسبب: {exc}")
+            log(f"تخطي {space_id} بسبب: {exc}")
     return build_animated_portrait_fallback(audio_path)
 
 
@@ -298,13 +304,3 @@ def finalize_vertical_video(raw_video: str, audio_path: str) -> str:
         "-c:v",
         "libx264",
         "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-shortest",
-        FINAL_VIDEO,
-    ]
-    subprocess.run(cmd, check=True)
-    return FINAL_VIDEO
-
-
