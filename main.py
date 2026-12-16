@@ -58,21 +58,55 @@ def generate_script(history: list[str]) -> str:
     return text
 
 
-def extract_media_path(result, keys: tuple[str, ...]) -> str:
+def extract_media_info(result, keys: tuple[str, ...]) -> tuple[str | None, str | None]:
     items = result if isinstance(result, (list, tuple)) else [result]
     for item in reversed(items):
         if isinstance(item, str) and item:
-            return item
+            if item.startswith(("http://", "https://")):
+                return None, item
+            return item, None
         if isinstance(item, dict):
             for key in keys:
                 val = item.get(key)
                 if isinstance(val, str) and val:
-                    return val
+                    if val.startswith(("http://", "https://")):
+                        return None, val
+                    return val, None
                 if isinstance(val, dict):
-                    nested = val.get("path") or val.get("url")
-                    if isinstance(nested, str) and nested:
-                        return nested
+                    path = val.get("path")
+                    url = val.get("url")
+                    if path or url:
+                        return path, url
     raise RuntimeError(f"تعذر استخراج مسار الملف الناتج من الاستجابة: {result}")
+
+
+def download_hf_file(space_src: str, remote_path: str | None, remote_url: str | None, dest: str) -> str:
+    base = space_src.rstrip("/")
+    candidates: list[str] = []
+    if remote_url:
+        candidates.append(remote_url)
+        if "/file=" in remote_url and "/gradio_api/file=" not in remote_url:
+            candidates.append(remote_url.replace("/file=", "/gradio_api/file=", 1))
+    if remote_path:
+        clean_path = remote_path.lstrip("/")
+        candidates.append(f"{base}/gradio_api/file={remote_path}")
+        candidates.append(f"{base}/gradio_api/file={clean_path}")
+        candidates.append(f"{base}/file={remote_path}")
+        candidates.append(f"{base}/file={clean_path}")
+
+    headers = {"Authorization": f"Bearer {HF_TOKEN}"}
+    last_err: Exception | None = None
+    for url in dict.fromkeys(candidates):
+        try:
+            req = request.Request(url, headers=headers)
+            with request.urlopen(req, timeout=120) as resp:
+                data = resp.read()
+                if data:
+                    Path(dest).write_bytes(data)
+                    return dest
+        except Exception as exc:
+            last_err = exc
+    raise RuntimeError(f"تعذر تنزيل الفيديو من جميع الروابط {candidates}: {last_err}")
 
 
 def clone_voice(script_text: str) -> str:
@@ -92,15 +126,21 @@ def clone_voice(script_text: str) -> str:
         0,
         api_name="/predict_1",
     )
-    out_audio = extract_media_path(result, ("path", "value", "url"))
-    shutil.copy(out_audio, CLONED_AUDIO)
+    local_path, _ = extract_media_info(result, ("path", "value", "url"))
+    if not local_path:
+        raise RuntimeError(f"لم يُرجع Seed-VC مساراً محلياً: {result}")
+    shutil.copy(local_path, CLONED_AUDIO)
     print("تم استنساخ الصوت بنجاح من Plachta/Seed-VC")
     return CLONED_AUDIO
 
 
 def generate_lipsync(audio_path: str) -> str:
     print("جاري تحريك ملامح الشخصية...")
-    lip_client = Client("manavisrani07/gradio-lipsync-wav2lip", token=HF_TOKEN)
+    lip_client = Client(
+        "manavisrani07/gradio-lipsync-wav2lip",
+        token=HF_TOKEN,
+        download_files=False,
+    )
     result = lip_client.predict(
         handle_file(FACE_PATH),
         handle_file(audio_path),
@@ -112,9 +152,8 @@ def generate_lipsync(audio_path: str) -> str:
         1,
         api_name="/generate",
     )
-    video_file = extract_media_path(result, ("video", "path", "value", "url"))
-    shutil.copy(video_file, LIPSYNC_VIDEO)
-    return LIPSYNC_VIDEO
+    remote_path, remote_url = extract_media_info(result, ("video", "path", "value", "url"))
+    return download_hf_file(lip_client.src, remote_path, remote_url, LIPSYNC_VIDEO)
 
 
 def finalize_vertical_video(raw_video: str, audio_path: str) -> str:
