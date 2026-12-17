@@ -156,7 +156,22 @@ def generate_video(audio: str) -> str:
                 return out
         except Exception as exc:
             log(f"تخطي {sid}: {exc}")
-    raise RuntimeError("تعذرت مساحات تحريك الوجه والشفاه مؤقتاً، أعد المحاولة بعد انتهاء فترة انتظار ZeroGPU.")
+    print("HF spaces unavailable; building local FFmpeg video fallback...")
+    subprocess.run([
+        "ffmpeg", "-y",
+        "-loop", "1", "-i", FACE_PATH,
+        "-i", audio,
+        "-filter_complex",
+        "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
+        "zoompan=z='min(zoom+0.0005,1.08)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=25[bg];"
+        "[1:a]showwaves=s=900x160:mode=cline:colors=white@0.85[wave];"
+        "[bg][wave]overlay=(W-w)/2:H-260:format=auto,format=yuv420p[v]",
+        "-map", "[v]", "-map", "1:a",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-c:a", "aac", "-b:a", "192k",
+        "-shortest", LIPSYNC_VIDEO
+    ], check=True)
+    return LIPSYNC_VIDEO
 
 def publish_all(video_path: str, caption: str) -> None:
     if not Path(PLATFORMS_PATH).exists():
