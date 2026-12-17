@@ -147,66 +147,138 @@ def run_space_lipsync(space_id: str, audio: str) -> str:
             args.append(None)
     return save_output(cl.src, cl.predict(*args, api_name=ep), ("video", "path", "value", "url"), LIPSYNC_VIDEO)
 
-def generate_video(audio: str) -> str:
-    for sid in ("manavisrani07/gradio-lipsync-wav2lip", "fffiloni/EchoMimic"):
-        try:
-            out = run_space_lipsync(sid, audio)
-            if Path(out).exists() and Path(out).stat().st_size > 10000:
-                log(f"نجح تحريك الوجه والشفاه عبر {sid}")
-                return out
-        except Exception as exc:
-            log(f"تخطي {sid}: {exc}")
-    print("HF spaces unavailable; running local Wav2Lip GAN on CPU...")
+def build_scene_prompts(caption: str) -> list[str]:
+    base = (
+        "cinematic vertical portrait photography of the same young Arab man from the reference photo, "
+        "natural realistic face, warm moody lighting, 85mm lens, shallow depth of field, ultra detailed, "
+    )
+    fallback = [
+        base + "standing near an open doorway at golden sunrise looking forward with hope",
+        base + "walking alone with calm determination on a quiet city street at dusk",
+        base + "standing on a rooftop overlooking city lights at night, confident expression",
+    ]
     try:
-        w2l_dir = Path("/tmp/Wav2Lip")
-        if not w2l_dir.exists():
-            subprocess.run(["git", "clone", "--depth", "1", "https://github.com/Rudrabha/Wav2Lip.git", str(w2l_dir)], check=True)
-        ckpt = w2l_dir / "checkpoints" / "wav2lip_gan.pth"
-        if not ckpt.exists():
-            subprocess.run([
-                "curl", "-L", "-f", "-o", str(ckpt),
-                "https://huggingface.co/rippertnt/wav2lip/resolve/main/checkpoints/wav2lip_gan.pth"
-            ], check=True)
-        s3fd = w2l_dir / "face_detection" / "detection" / "sfd" / "s3fd.pth"
-        if not s3fd.exists():
-            subprocess.run([
-                "curl", "-L", "-f", "-o", str(s3fd),
-                "https://www.adrianbulat.com/downloads/python-fan/s3fd-619a316812.pth"
-            ], check=True)
-        subprocess.run([
-            "pip", "install", "-q", "librosa==0.10.2.post1", "opencv-python-headless", "scipy", "tqdm", "numba"
-        ], check=True)
-        subprocess.run([
-            "python3", str(w2l_dir / "inference.py"),
-            "--checkpoint_path", str(ckpt),
-            "--face", str(Path(FACE_PATH).resolve()),
-            "--audio", str(Path(audio).resolve()),
-            "--outfile", str(Path(LIPSYNC_VIDEO).resolve()),
-            "--pads", "0", "10", "0", "0",
-            "--resize_factor", "1",
-            "--wav2lip_batch_size", "16",
-            "--face_det_batch_size", "4"
-        ], cwd=str(w2l_dir), check=True, timeout=900)
-        if Path(LIPSYNC_VIDEO).exists() and Path(LIPSYNC_VIDEO).stat().st_size > 10000:
-            return LIPSYNC_VIDEO
+        import json as _json
+        from google import genai
+        key = os.getenv("GEMINI_API_KEY", "")
+        if key:
+            client = genai.Client(api_key=key)
+            ask = (
+                "Return ONLY a JSON array of 3 short English image prompts depicting the same man "
+                "in realistic scenes matching this Arabic motivational script: " + caption
+            )
+            r = client.models.generate_content(model="gemini-2.5-flash", contents=ask)
+            m = re.search(r"\[.*\]", r.text or "", re.S)
+            if m:
+                items = _json.loads(m.group(0))
+                if isinstance(items, list) and len(items) >= 2:
+                    return [base + str(x) for x in items[:4]]
     except Exception as e:
-        print(f"Local Wav2Lip error: {e}")
-    print("HF spaces unavailable; building local FFmpeg video fallback...")
-    subprocess.run([
-        "ffmpeg", "-y",
-        "-loop", "1", "-i", FACE_PATH,
-        "-i", audio,
-        "-filter_complex",
-        "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
-        "zoompan=z='min(zoom+0.0005,1.08)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=25[bg];"
-        "[1:a]showwaves=s=900x160:mode=cline:colors=white@0.85[wave];"
-        "[bg][wave]overlay=(W-w)/2:H-260:format=auto,format=yuv420p[v]",
-        "-map", "[v]", "-map", "1:a",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        print(f"Scene prompt fallback: {e}")
+    return fallback
+
+
+def generate_identity_scene(prompt: str, out_path: str) -> str:
+    spaces = [
+        "InstantX/InstantID",
+        "TencentARC/PhotoMaker-V2",
+    ]
+    for sp in spaces:
+        try:
+            cl = Client(sp, token=HF_TOKEN or None, httpx_kwargs={"timeout": 180.0})
+            if sp == "InstantX/InstantID":
+                res = cl.predict(
+                    handle_file(FACE_PATH),
+                    None,
+                    prompt,
+                    "blurry, distorted face, cartoon, text, watermark, low quality",
+                    "(No style)",
+                    25,
+                    0.8,
+                    0.8,
+                    5.0,
+                    42,
+                    False,
+                    api_name="/generate_image",
+                )
+            else:
+                res = cl.predict(
+                    [handle_file(FACE_PATH)],
+                    prompt + " img",
+                    "blurry, distorted face, cartoon, text, watermark",
+                    "Photographic (Default)",
+                    25,
+                    20,
+                    5.0,
+                    42,
+                    api_name="/generate_image",
+                )
+            lp, _ = extract_media(res, ("image", "path", "value", "url"))
+            if lp and Path(lp).exists() and Path(lp).stat().st_size > 10000:
+                shutil.copy(lp, out_path)
+                return out_path
+        except Exception as e:
+            print(f"Scene space {sp} failed: {e}")
+    shutil.copy(FACE_PATH, out_path)
+    return out_path
+
+
+def generate_video(audio: str) -> str:
+    caption_text = ""
+    if Path("history.txt").exists():
+        hlines = [ln.strip() for ln in Path("history.txt").read_text(encoding="utf-8").splitlines() if ln.strip()]
+        if hlines:
+            caption_text = hlines[-1]
+    prompts = build_scene_prompts(caption_text)
+    scene_files = []
+    for idx, pr in enumerate(prompts):
+        out_img = f"/tmp/scene_{idx}.png"
+        scene_files.append(generate_identity_scene(pr, out_img))
+
+    dur_out = subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", audio
+    ], text=True).strip()
+    total_dur = max(float(dur_out or "14"), 4.0)
+    per_scene = total_dur / len(scene_files)
+
+    cmd = ["ffmpeg", "-y"]
+    for sf in scene_files:
+        cmd += ["-loop", "1", "-t", f"{per_scene + 0.5:.2f}", "-i", sf]
+    cmd += ["-i", audio]
+
+    filters = []
+    n = len(scene_files)
+    frames = max(int((per_scene + 0.5) * 25), 25)
+    for i in range(n):
+        filters.append(
+            f"[{i}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
+            f"zoompan=z='min(zoom+0.0008,1.08)':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+            f"s=1080x1920:fps=25,setsar=1,format=yuv420p[v{i}]"
+        )
+    if n == 1:
+        vout = "[v0]"
+    else:
+        prev = "[v0]"
+        for i in range(1, n):
+            offset = max(i * per_scene - 0.5, 0.2)
+            cur = f"[xf{i}]"
+            filters.append(f"{prev}[v{i}]xfade=transition=fade:duration=0.5:offset={offset:.2f}{cur}")
+            prev = cur
+        vout = prev
+
+    cmd += [
+        "-filter_complex", ";".join(filters),
+        "-map", vout,
+        "-map", f"{n}:a",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
         "-c:a", "aac", "-b:a", "192k",
-        "-shortest", LIPSYNC_VIDEO
-    ], check=True)
+        "-shortest", LIPSYNC_VIDEO,
+    ]
+    subprocess.run(cmd, check=True)
     return LIPSYNC_VIDEO
+
+
 
 def publish_all(video_path: str, caption: str) -> None:
     if not Path(PLATFORMS_PATH).exists():
