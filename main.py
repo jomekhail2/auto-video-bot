@@ -160,18 +160,18 @@ def generate_video(audio: str) -> str:
     try:
         w2l_dir = Path("/tmp/Wav2Lip")
         if not w2l_dir.exists():
-            subprocess.run(["git", "clone", "--depth", "1", "https://github""."com/Rudrabha/Wav2Lip.git", str(w2l_dir)], check=True)
+            subprocess.run(["git", "clone", "--depth", "1", "https://github.com/Rudrabha/Wav2Lip.git", str(w2l_dir)], check=True)
         ckpt = w2l_dir / "checkpoints" / "wav2lip_gan.pth"
         if not ckpt.exists():
             subprocess.run([
                 "curl", "-L", "-f", "-o", str(ckpt),
-                "https://huggingface""."co/rippertnt/wav2lip/resolve/main/checkpoints/wav2lip_gan.pth"
+                "https://huggingface.co/rippertnt/wav2lip/resolve/main/checkpoints/wav2lip_gan.pth"
             ], check=True)
         s3fd = w2l_dir / "face_detection" / "detection" / "sfd" / "s3fd.pth"
         if not s3fd.exists():
             subprocess.run([
                 "curl", "-L", "-f", "-o", str(s3fd),
-                "https://www.adrianbulat""."com/downloads/python-fan/s3fd-619a316812.pth"
+                "https://www.adrianbulat.com/downloads/python-fan/s3fd-619a316812.pth"
             ], check=True)
         subprocess.run([
             "pip", "install", "-q", "librosa==0.10.2.post1", "opencv-python-headless", "scipy", "tqdm", "numba"
