@@ -156,6 +156,41 @@ def generate_video(audio: str) -> str:
                 return out
         except Exception as exc:
             log(f"تخطي {sid}: {exc}")
+    print("HF spaces unavailable; running local Wav2Lip GAN on CPU...")
+    try:
+        w2l_dir = Path("/tmp/Wav2Lip")
+        if not w2l_dir.exists():
+            subprocess.run(["git", "clone", "--depth", "1", "https://github""."com/Rudrabha/Wav2Lip.git", str(w2l_dir)], check=True)
+        ckpt = w2l_dir / "checkpoints" / "wav2lip_gan.pth"
+        if not ckpt.exists():
+            subprocess.run([
+                "curl", "-L", "-f", "-o", str(ckpt),
+                "https://huggingface""."co/rippertnt/wav2lip/resolve/main/checkpoints/wav2lip_gan.pth"
+            ], check=True)
+        s3fd = w2l_dir / "face_detection" / "detection" / "sfd" / "s3fd.pth"
+        if not s3fd.exists():
+            subprocess.run([
+                "curl", "-L", "-f", "-o", str(s3fd),
+                "https://www.adrianbulat""."com/downloads/python-fan/s3fd-619a316812.pth"
+            ], check=True)
+        subprocess.run([
+            "pip", "install", "-q", "librosa==0.10.2.post1", "opencv-python-headless", "scipy", "tqdm", "numba"
+        ], check=True)
+        subprocess.run([
+            "python3", str(w2l_dir / "inference.py"),
+            "--checkpoint_path", str(ckpt),
+            "--face", str(Path(FACE_PATH).resolve()),
+            "--audio", str(Path(audio).resolve()),
+            "--outfile", str(Path(LIPSYNC_VIDEO).resolve()),
+            "--pads", "0", "10", "0", "0",
+            "--resize_factor", "1",
+            "--wav2lip_batch_size", "16",
+            "--face_det_batch_size", "4"
+        ], cwd=str(w2l_dir), check=True, timeout=900)
+        if Path(LIPSYNC_VIDEO).exists() and Path(LIPSYNC_VIDEO).stat().st_size > 10000:
+            return LIPSYNC_VIDEO
+    except Exception as e:
+        print(f"Local Wav2Lip error: {e}")
     print("HF spaces unavailable; building local FFmpeg video fallback...")
     subprocess.run([
         "ffmpeg", "-y",
