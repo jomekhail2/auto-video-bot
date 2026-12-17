@@ -59,7 +59,11 @@ def save_output(src: str, result, keys: tuple[str, ...], dest: str) -> str:
     headers = {"Authorization": f"Bearer {HF_TOKEN}"} if HF_TOKEN else {}
     for u in dict.fromkeys(urls):
         try:
-            data = request.urlopen(request.Request(u, headers=headers), timeout=120).read()
+            import httpx
+            with httpx.Client(headers=headers, follow_redirects=True, timeout=120) as hx:
+                r = hx.get(u)
+                r.raise_for_status()
+                data = r.content
             if data:
                 Path(dest).write_bytes(data)
                 return dest
@@ -97,6 +101,10 @@ def run_space_lipsync(space_id: str, audio: str) -> str:
     cl = Client(space_id, token=HF_TOKEN or None, httpx_kwargs={"timeout": 240.0})
     if space_id == "manavisrani07/gradio-lipsync-wav2lip":
         res = cl.predict(handle_file(FACE_PATH), handle_file(audio), "wav2lip_gan", 0, 10, 0, 0, 1, api_name="/generate")
+        lp, rurl = extract_media(res, ("video", "path", "value", "url"))
+        if lp and Path(lp).exists() and Path(lp).stat().st_size > 10000:
+            shutil.copy(lp, LIPSYNC_VIDEO)
+            return LIPSYNC_VIDEO
         return save_output(cl.src, res, ("video", "path", "value", "url"), LIPSYNC_VIDEO)
     named = cl.view_api(return_format="dict").get("named_endpoints", {})
     ep = next((k for k in ("/process", "/generate", "/predict", "/test") if k in named), next(iter(named)))
