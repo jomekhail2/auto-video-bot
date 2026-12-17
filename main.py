@@ -98,9 +98,27 @@ def clone_voice(text: str) -> str:
 
 def run_space_lipsync(space_id: str, audio: str) -> str:
     log(f"جاري تحريك الوجه والشفاه عبر: {space_id}")
-    cl = Client(space_id, token=HF_TOKEN or None, httpx_kwargs={"timeout": 240.0})
+    cl = Client(space_id, token=HF_TOKEN or None, download_files=False, httpx_kwargs={"timeout": 240.0})
     if space_id == "manavisrani07/gradio-lipsync-wav2lip":
+        import httpx
         res = cl.predict(handle_file(FACE_PATH), handle_file(audio), "wav2lip_gan", 0, 10, 0, 0, 1, api_name="/generate")
+        lp, rurl = extract_media(res, ("video", "path", "value", "url"))
+        raw = str(lp or rurl or "")
+        candidates = []
+        if raw.startswith("http"):
+            candidates.append(raw.replace("/file=", "/gradio_api/file="))
+            candidates.append(raw)
+        elif raw:
+            base = cl.src.rstrip("/")
+            candidates.append(f"{base}/gradio_api/file={raw}")
+            candidates.append(f"{base}/file={raw}")
+        headers = {"Authorization": f"Bearer {HF_TOKEN}"} if HF_TOKEN else {}
+        with httpx.Client(headers=headers, follow_redirects=True, timeout=120) as hx:
+            for u in candidates:
+                r = hx.get(u)
+                if r.status_code == 200 and len(r.content) > 10000:
+                    Path(LIPSYNC_VIDEO).write_bytes(r.content)
+                    return LIPSYNC_VIDEO
         lp, rurl = extract_media(res, ("video", "path", "value", "url"))
         if lp and Path(lp).exists() and Path(lp).stat().st_size > 10000:
             shutil.copy(lp, LIPSYNC_VIDEO)
