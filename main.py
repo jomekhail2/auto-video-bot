@@ -72,13 +72,13 @@ def clone_voice(text: str) -> str:
     extra = ["--ref_text", VOICE_REF_TEXT] if VOICE_REF_TEXT else []
     extra_dash = ["--ref-text", VOICE_REF_TEXT] if VOICE_REF_TEXT else []
     cmds = [
-        ["omnivoice-infer", "--text", text, "--ref_audio", VOICE_SAMPLE_PATH, *extra, "--output", CLONED_AUDIO, "--device", "cpu"],
-        ["omnivoice-infer", "--text", text, "--ref-audio", VOICE_SAMPLE_PATH, *extra_dash, "--output", CLONED_AUDIO, "--device", "cpu"],
-        [sys.executable, "-m", "omnivoice", "--text", text, "--ref_audio", VOICE_SAMPLE_PATH, *extra, "--output", CLONED_AUDIO, "--device", "cpu"],
+        ["omnivoice-infer", "--text", text, "--ref_audio", VOICE_SAMPLE_PATH, *extra, "--output", CLONED_AUDIO, "--num_step", "16", "--device", "cpu"],
+        ["omnivoice-infer", "--text", text, "--ref-audio", VOICE_SAMPLE_PATH, *extra_dash, "--output", CLONED_AUDIO, "--num_step", "16", "--device", "cpu"],
+        ["omnivoice-infer", "--text", text, "--ref_audio", VOICE_SAMPLE_PATH, *extra, "--output", CLONED_AUDIO, "--num_step", "16", "--device", "cpu"],
     ]
     for cmd in cmds:
         try:
-            subprocess.run(cmd, check=True, timeout=360)
+            subprocess.run(cmd, check=True, timeout=900)
             if Path(CLONED_AUDIO).exists() and Path(CLONED_AUDIO).stat().st_size > 1000:
                 log("تم توليد الصوت بنجاح عبر OmniVoice.")
                 return CLONED_AUDIO
